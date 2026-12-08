@@ -820,7 +820,7 @@ tr.cf-archhead td{background:#fff4e6;border-top:1px solid #f0c878;color:#a86a00;
     <button class="filter-pill" data-cf-status="done">已完成</button>
     <button class="filter-pill" data-cf-status="unbilled">未請款</button>
     <button class="filter-pill" data-cf-status="all">全部</button>
-    <button class="filter-pill" id="cf-arch-pill" onclick="toggleArchView()" style="display:none" title="已完成＋已請款＋交期超過 2 個月的案件自動收進封存；點擊展開檢視">🗄 封存</button>
+    <button class="filter-pill" id="cf-arch-pill" onclick="toggleArchView()" style="display:none" title="已完成＋已請款＋交期超過 2 個月的案件自動收進封存，也可在列上按 🗄 手動封存；點擊展開檢視（跟著客戶／月份／搜尋篩選）">🗄 封存</button>
     <div class="filter-sep"></div>
     <input type="hidden" id="cf-client" value="all">
     <div class="qi-master-picker" style="width:160px">
@@ -2885,6 +2885,8 @@ function unlinkCaseFromInvoiceUi(caseId){
 // 封存：已完成＋已請款（或系統外已請款）＋交期超過 2 個月 → 主列表收起。
 // 純顯示邏輯（資料不動）；用 c.invoiceId 輕量判斷，不走 resolveCaseInvoice（避免 render 熱路徑的副作用）
 function isArchivedCase(c){
+  if(c.archived===true)return true;      // 手動封存（不受三條件限制）
+  if(c.archived===false)return false;    // 手動解除（自動規則不再收回）
   if((c.status||'todo')!=='done')return false;
   const dn=dUntil(c.dueDate);
   if(dn===null||dn>=-60)return false;
@@ -2894,6 +2896,16 @@ function isArchivedCase(c){
 }
 function caseIsOverdue(c){const dn=dUntil(c.dueDate);return dn!==null&&dn<0&&(c.status||'todo')!=='done';}
 function caseIsDueSoon(c){const dn=dUntil(c.dueDate);return dn!==null&&dn>=0&&dn<=7&&(c.status||'todo')!=='done';}
+// 客戶／月份／搜尋三個範圍篩選 — 主列表與封存區共用（狀態 pill 與逾期/本週 chip 不在此）
+function applyCaseScopeFilters(arr){
+  const cl=document.getElementById('cf-client').value;
+  if(cl&&cl!=='all')arr=arr.filter(c=>c.clientId===cl);
+  const mo=document.getElementById('cf-month').value;
+  if(mo&&mo!=='all')arr=arr.filter(c=>c.dueDate&&c.dueDate.startsWith(mo));
+  if(S.cf.search)arr=arr.filter(c=>
+    ((c.title||'')+' '+clientName(c.clientId)+' '+(c.paymentNote||'')+' '+(c.notes||'')).toLowerCase().includes(S.cf.search));
+  return arr;
+}
 function filteredCases(){
   let arr=caseList().filter(c=>!isArchivedCase(c));
   if(S.cf.status==='active')arr=arr.filter(c=>(c.status||'todo')!=='done');
@@ -2914,14 +2926,9 @@ function filteredCases(){
     });
   }
   else if(S.cf.status!=='all')arr=arr.filter(c=>(c.status||'todo')===S.cf.status);
-  const cl=document.getElementById('cf-client').value;
-  if(cl&&cl!=='all')arr=arr.filter(c=>c.clientId===cl);
-  const mo=document.getElementById('cf-month').value;
-  if(mo&&mo!=='all')arr=arr.filter(c=>c.dueDate&&c.dueDate.startsWith(mo));
+  arr=applyCaseScopeFilters(arr);
   if(S.cf.quick==='over')arr=arr.filter(caseIsOverdue);
   else if(S.cf.quick==='week')arr=arr.filter(caseIsDueSoon);
-  if(S.cf.search)arr=arr.filter(c=>
-    ((c.title||'')+' '+clientName(c.clientId)+' '+(c.paymentNote||'')+' '+(c.notes||'')).toLowerCase().includes(S.cf.search));
   // Sort by current cf.sortBy + sortDir
   const dir=S.cf.sortDir==='desc'?-1:1;
   const by=S.cf.sortBy||'dueDate';
@@ -2969,11 +2976,12 @@ function renderCases(){
     `<button class="cs-chip over${S.cf.quick==='over'?' sel':''}" onclick="cfQuick('over')"><span class="n">${nOver}</span>逾期</button>
      <button class="cs-chip week${S.cf.quick==='week'?' sel':''}" onclick="cfQuick('week')"><span class="n">${nWeek}</span>本週到期</button>
      <button class="cs-chip doing" onclick="cfQuick(null)" title="回到「進行中」預設檢視"><span class="n">${nAct}</span>進行中</button>`;
-  // 封存 pill（有封存案件才顯示）
-  const archAll=caseList().filter(isArchivedCase);
+  // 封存 pill（有封存案件才顯示）— 數字與展開內容都跟著客戶／月份／搜尋篩選
+  const archTotal=caseList().filter(isArchivedCase).length;
+  const archAll=applyCaseScopeFilters(caseList().filter(isArchivedCase));
   const archPill=document.getElementById('cf-arch-pill');
-  archPill.style.display=archAll.length?'':'none';
-  archPill.textContent=`🗄 封存 ${archAll.length}${S.cf.showArch?' ▲':' ▼'}`;
+  archPill.style.display=archTotal?'':'none';
+  archPill.textContent=`🗄 封存 ${archAll.length===archTotal?archAll.length:archAll.length+'/'+archTotal}${S.cf.showArch?' ▲':' ▼'}`;
   archPill.classList.toggle('active',S.cf.showArch);
   // 附屬案件數一次預算（原本每列掃整表是 O(N²)）
   const childCounts={};
@@ -3028,7 +3036,8 @@ function renderCases(){
   // 封存區（展開時附在表尾，資料唯讀顯示、列功能照常）
   if(S.cf.showArch&&archAll.length){
     archAll.sort((a,b)=>(b.dueDate||'').localeCompare(a.dueDate||''));
-    html+=`<tr class="cf-archhead"><td colspan="11">🗄 已封存（已完成＋已請款＋交期超過 2 個月）— ${archAll.length} 件；資料完整保留，金流統計不受影響</td></tr>`;
+    const scoped=archAll.length!==archTotal;
+    html+=`<tr class="cf-archhead"><td colspan="11">🗄 已封存（自動：已完成＋已請款＋交期超過 2 個月；或手動封存）— ${archAll.length} 件${scoped?`（符合目前篩選；全部 ${archTotal} 件）`:''}；資料完整保留，金流統計不受影響</td></tr>`;
     html+=archAll.map(c=>caseRowHtml(c,childCounts,'arch-row')).join('');
   }
   tb.innerHTML=html;
@@ -3051,6 +3060,40 @@ function renderCases(){
 let _cfClosed=new Set();
 function cfToggleGroup(k){_cfClosed.has(k)?_cfClosed.delete(k):_cfClosed.add(k);renderCases();}
 function toggleArchView(){S.cf.showArch=!S.cf.showArch;renderCases();}
+// 手動封存／解除：archived=true 強制封存、false 強制留在主列表（蓋過自動規則）
+function toggleCaseArchive(id){
+  const c=S.cases[id];if(!c)return;
+  if(isArchivedCase(c)){
+    c.archived=false;
+    toast('已解除封存，案件回到主列表');
+  }else{
+    c.archived=true;
+    toast('已封存（可在「🗄 封存」展開後按 📤 解除）');
+  }
+  c.updatedAt=Date.now();
+  saveCaseObj(c);
+}
+// 客戶卡「案件」→ 案件頁：鎖定該客戶、狀態「進行中」
+function openClientCases(cid){
+  switchTab('cases');
+  document.getElementById('cf-client').value=cid;
+  refreshFlatPickerLabel('cf-client','cf-client-trigger',()=>[{v:'all',label:'全部客戶'},...clientList().map(c=>({v:c.id,label:c.name}))],'全部客戶');
+  S.cf.quick=null;S.cf.status='active';S.cf.showArch=false;
+  document.querySelectorAll('.filter-pill[data-cf-status]').forEach(x=>x.classList.toggle('active',x.dataset.cfStatus==='active'));
+  renderCases();
+}
+// 客戶卡「歷史案件」→ 案件頁：鎖定該客戶、狀態切「全部」、展開封存區
+function openClientHistory(cid){
+  switchTab('cases');
+  document.getElementById('cf-client').value=cid;
+  refreshFlatPickerLabel('cf-client','cf-client-trigger',()=>[{v:'all',label:'全部客戶'},...clientList().map(c=>({v:c.id,label:c.name}))],'全部客戶');
+  document.getElementById('cf-month').value='all';
+  refreshFlatPickerLabel('cf-month','cf-month-trigger',()=>[{v:'all',label:'全部月份'}],'全部月份');
+  S.cf.quick=null;S.cf.status='all';S.cf.showArch=true;
+  document.querySelectorAll('.filter-pill[data-cf-status]').forEach(x=>x.classList.toggle('active',x.dataset.cfStatus==='all'));
+  renderCases();
+  setTimeout(()=>document.querySelector('tr.cf-archhead')?.scrollIntoView({behavior:'smooth',block:'start'}),50);
+}
 function cfQuick(k){
   if(!k){S.cf.quick=null;S.cf.status='active';
     document.querySelectorAll('.filter-pill[data-cf-status]').forEach(x=>x.classList.toggle('active',x.dataset.cfStatus==='active'));}
@@ -3217,6 +3260,9 @@ function caseRowHtml(c,childCounts,extraCls){
       </td>
       <td style="text-align:center;white-space:nowrap" onclick="event.stopPropagation()">
         <button class="act-btn" onclick="openCopyCase('${c.id}')" title="複製案件">📄</button>
+        ${isArchivedCase(c)
+          ?`<button class="act-btn" onclick="toggleCaseArchive('${c.id}')" title="${c.archived===true?'手動封存中 — 點擊解除封存':'自動封存中 — 點擊解除（之後不會再被自動收回）'}" style="color:#a86a00">📤</button>`
+          :`<button class="act-btn" onclick="toggleCaseArchive('${c.id}')" title="封存此案件（不需符合自動封存條件；資料保留、金流統計不受影響）">🗄</button>`}
         <button class="act-btn del" onclick="delCase('${c.id}')" title="刪除">🗑️</button>
       </td>
     </tr>`;
@@ -4371,6 +4417,8 @@ function saveCase(){
     // 工時 log 與體檢標記在「時間管理」頁維護 — 一樣保留
     timeLogs:(S.editCaseId?(S.cases[S.editCaseId]?.timeLogs??null):null),
     assessment:(S.editCaseId?(S.cases[S.editCaseId]?.assessment??null):null),
+    // 手動封存旗標在列表操作欄維護 — 一樣保留
+    archived:(S.editCaseId?(S.cases[S.editCaseId]?.archived??null):null),
     linkedToCaseId,
     invoiceId:existingInvoiceId,
     createdAt:S.editCaseId?S.cases[S.editCaseId]?.createdAt:Date.now(),
@@ -4406,7 +4454,9 @@ function renderClients(){
   empty.style.display='none';
   if(!list.length){grid.innerHTML=`<div style="grid-column:1/-1;text-align:center;color:#999;font-size:.74rem;padding:24px 0">沒有符合「${escHtml(q)}」的客戶</div>`;return;}
   const cardHtml=(c)=>{
-    const cnt=caseList().filter(x=>x.clientId===c.id).length;
+    const mine=caseList().filter(x=>x.clientId===c.id);
+    const cnt=mine.length;
+    const archCnt=mine.filter(isArchivedCase).length;
     const finalizedCnt=Object.keys(c.finalizedQuotations||{}).length;
     const otBadge=c.isOneTime?'<span style="font-size:.58rem;color:#888;background:#f1eee6;border:1px solid #e3e0d6;border-radius:8px;padding:1px 7px;margin-left:6px;vertical-align:middle">其他</span>':'';
     return`<div class="client-card" style="border-left:4px solid ${clientColor(c.id)}" onclick="openEditClient('${c.id}')">
@@ -4416,7 +4466,10 @@ function renderClients(){
       <div class="client-card-row"><b>備註</b><span class="muted" style="font-size:.68rem">${escHtml(c.accountInfo||'—')}</span></div>
       <div class="client-card-actions" onclick="event.stopPropagation()">
         <button class="nav-btn" onclick="goToQuote('${c.id}')" title="已完成 ${finalizedCnt} 份報價單">💰 報價單 (${finalizedCnt})</button>
-        <span class="muted" style="font-size:.7rem;margin-left:auto;align-self:center">${cnt} 筆案件</span>
+        <span style="margin-left:auto;display:inline-flex;gap:4px;align-items:center">
+          <button class="nav-btn" onclick="openClientCases('${c.id}')" title="到案件頁查看此客戶進行中的案件">📋 案件 (${cnt-archCnt})</button>
+          <button class="nav-btn" onclick="openClientHistory('${c.id}')" title="已封存的歷史案件（自動封存＋手動封存）" ${archCnt?'':'disabled style="opacity:.45;cursor:default"'}>🗄 歷史 (${archCnt})</button>
+        </span>
       </div>
     </div>`;
   };
