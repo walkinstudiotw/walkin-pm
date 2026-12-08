@@ -7774,7 +7774,7 @@ function renderInvoiceEditor(){
     </div>
     <div style="display:flex;flex-direction:column;gap:8px">
       ${inv.items.length===0?'<div style="padding:14px;text-align:center;color:#666;font-size:.74rem;border:1px dashed #e3e0d6;border-radius:6px">尚無項目</div>':
-        `<div style="display:grid;grid-template-columns:24px 140px 1fr 70px 40px 50px 70px 44px;gap:5px;align-items:center;padding:3px 6px 3px 12px;font-size:.6rem;color:#666;letter-spacing:.4px;text-transform:uppercase">
+        `<div style="display:grid;grid-template-columns:24px 140px 1fr 70px 40px 50px 70px 66px;gap:5px;align-items:center;padding:3px 6px 3px 12px;font-size:.6rem;color:#666;letter-spacing:.4px;text-transform:uppercase">
           <div></div><div>服務項目</div><div>內容</div><div style="text-align:right">單價</div><div style="text-align:center">數量</div><div style="text-align:center">單位</div><div style="text-align:right">小計</div><div></div>
         </div>`+
         (()=>{
@@ -7808,7 +7808,7 @@ function renderInvoiceEditor(){
             const rowBg=isAddon?'transparent':(hasAddons?'#ffffff':'transparent');
             // Divider between parent and its first addon
             const bottomBorder=(isFirstOfGroup&&hasAddons)?'border-bottom:1px dashed #e0d0a8;':'';
-            return `<div style="display:grid;grid-template-columns:24px 140px 1fr 70px 40px 50px 70px 44px;gap:5px;align-items:center;padding:6px 8px;background:${rowBg};font-size:.72rem;${bottomBorder}">
+            return `<div style="display:grid;grid-template-columns:24px 140px 1fr 70px 40px 50px 70px 66px;gap:5px;align-items:center;padding:6px 8px;background:${rowBg};font-size:.72rem;${bottomBorder}">
               ${handleHtml}
               <input type="text" value="${escHtml(it.serviceLabel||'')}" oninput="updateInvoiceItemField(${idx},'serviceLabel',this.value)" placeholder="服務項目" style="background:#fafaf7;border:1px solid #e3e0d6;border-radius:4px;padding:3px 6px;color:#a08560;font-family:inherit;font-size:.7rem;outline:none">
               <input type="text" value="${escHtml(it.label||'')}" oninput="updateInvoiceItemField(${idx},'label',this.value)" placeholder="內容（案件名稱）" style="background:#fafaf7;border:1px solid #e3e0d6;border-radius:4px;padding:3px 6px;color:${isAddon?'#a86a00':'#1a1a1a'};font-family:inherit;font-size:.72rem;outline:none${isAddon?';font-style:italic':''}">
@@ -7817,6 +7817,11 @@ function renderInvoiceEditor(){
               <input type="text" value="${escHtml(it.unit||'')}" oninput="updateInvoiceItemField(${idx},'unit',this.value)" placeholder="單位" style="background:#fafaf7;border:1px solid #e3e0d6;border-radius:4px;padding:3px 6px;color:#444444;font-family:inherit;font-size:.7rem;text-align:center;outline:none">
               <div style="text-align:right;color:#1e6038;font-family:'JetBrains Mono',monospace;font-size:.72rem">$${fmtMoney(sub)}</div>
               <div style="display:flex;gap:2px;justify-content:center">
+                ${isAddon
+                  ?`<button class="act-btn" onclick="toggleInvoiceItemGroup(${idx})" title="脫離群組，獨立成一項（之後的子項會跟著一起獨立）" style="padding:2px 4px;color:#a86a00">⇱</button>`
+                  :(idx>0
+                    ?`<button class="act-btn" onclick="toggleInvoiceItemGroup(${idx})" title="併入上一項成為群組：PDF 上縮排顯示、小計併入上一項（本項若有子項會一起併入）" style="padding:2px 4px;color:#888">⤴</button>`
+                    :`<span style="display:inline-block;width:20px"></span>`)}
                 <button class="act-btn" onclick="openEditInvoiceItem(${idx})" title="${editTitle}" style="padding:2px 4px">✎</button>
                 <button class="act-btn del" onclick="delInvoiceItem(${idx})" title="刪除" style="padding:2px 4px">✕</button>
               </div>
@@ -8434,19 +8439,39 @@ function saveInvoiceItemFromModal(){
     const old=inv.items[idx];
     if(!old||old.isAddon){closeM('invoice-item-modal');return;}
     inv.items[idx]={...old,...mainPayload,itemId:old.itemId};
-    // Count + remove the run of addons that immediately follow this parent
-    let removeCount=0;
+    // 緊接其後的子列：來自工作項目庫的加減項（有 sourceAddonId）整批換成新勾選；
+    // 手動併入群組的子列（沒有 sourceAddonId）保留、排在加減項之後
+    let removeCount=0;const keep=[];
     for(let j=idx+1;j<inv.items.length;j++){
       if(!inv.items[j].isAddon)break;
+      if(!inv.items[j].sourceAddonId)keep.push(inv.items[j]);
       removeCount++;
     }
-    inv.items.splice(idx+1,removeCount,...addonPayloads);
+    inv.items.splice(idx+1,removeCount,...addonPayloads,...keep);
   }
   inv.updatedAt=Date.now();
   recomputeInvoiceTotal(inv);
   saveInvoiceObj(inv);
   _iiEditIdx=null;
   closeM('invoice-item-modal');
+  renderInvoiceEditor();renderInvoicePreview();
+}
+// 群組切換：isAddon=true → 併入上一項（PDF 縮排、小計合併）；false → 獨立成項。
+// 群組定義不變（主項＋緊接其後的 isAddon 列），分潤計算與 PDF 都照舊讀 isAddon。
+function toggleInvoiceItemGroup(idx){
+  const inv=S.invoices[S.selectedInvoiceId];if(!inv)return;
+  const it=inv.items?.[idx];if(!it)return;
+  if(it.isAddon){
+    delete it.isAddon;
+    toast('已脫離群組，獨立成一項');
+  }else{
+    if(idx===0){toast('第一項沒有上一項可併入',true);return;}
+    it.isAddon=true;
+    toast('已併入上一項（PDF 小計合併顯示）');
+  }
+  inv.updatedAt=Date.now();
+  recomputeInvoiceTotal(inv);
+  saveInvoiceObj(inv);
   renderInvoiceEditor();renderInvoicePreview();
 }
 function updateInvoiceItemField(idx,field,val){
