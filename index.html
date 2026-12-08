@@ -2121,6 +2121,29 @@ tr.cf-archhead td{background:#fff4e6;border-top:1px solid #f0c878;color:#a86a00;
   </div>
 </div>
 
+<!-- INVOICE ADD-QUOTE-ITEMS MODAL (帶入報價單 from existing editor) -->
+<div class="modal-overlay" id="invoice-add-quote-modal">
+  <div class="modal modal-lg">
+    <div class="modal-title">💰 帶入報價單項目</div>
+    <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap">
+      <span style="font-size:.7rem;color:#666">來源</span>
+      <select id="iaq-source" onchange="iaqChangeSource(this.value)" style="font-size:.72rem;padding:3px 8px;border:1px solid #e3e0d6;border-radius:6px;background:#fff;font-family:inherit;max-width:360px"></select>
+      <span class="spacer" style="flex:1"></span>
+      <label style="font-size:.68rem;color:#a86a00;display:inline-flex;align-items:center;gap:4px;cursor:pointer" id="iaq-disc-wrap"><input type="checkbox" id="iaq-disc" checked onchange="renderIaqList()" style="accent-color:#a86a00;margin:0">含優惠列</label>
+      <button type="button" class="nav-btn" onclick="iaqToggleAll()" style="font-size:.66rem;padding:2px 8px">全選 / 取消</button>
+    </div>
+    <div id="iaq-list" style="max-height:340px;overflow-y:auto;border:1px solid #e3e0d6;border-radius:8px;background:#fafaf7"></div>
+    <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 2px 0;font-size:.74rem">
+      <span style="color:#888" id="iaq-summary"></span>
+      <span id="iaq-sum" style="font-family:'JetBrains Mono',monospace;font-weight:700;color:#1e6038">$0</span>
+    </div>
+    <div class="modal-btns">
+      <button class="btn-cancel" onclick="closeM('invoice-add-quote-modal')">取消</button>
+      <button class="btn-primary" onclick="confirmAddQuoteToInvoice()">帶入勾選的項目</button>
+    </div>
+  </div>
+</div>
+
 <!-- INVOICE ITEM MODAL -->
 <div class="modal-overlay" id="invoice-item-modal">
   <div class="modal modal-lg">
@@ -5307,6 +5330,38 @@ function selectClientForQuote(cid){S.selectedClientForQuote=cid;S.quoteViewMode=
 // ── 已完成報價單 → Invoice 草稿 ──
 // 逐項搬進 invoice（加減項/Bundle 標記保留 → 沿用合併顯示）；
 // 類別優惠與專案總優惠轉為負數 line，讓 invoice 總額與報價單一致。
+// 報價單 items → invoice lines。pick（可省略）＝要帶入的 itemId 集合；withDiscounts=false 時不帶優惠列。
+// 類別優惠只在該類別至少有一項被帶入時附上。
+function buildInvoiceItemsFromQuotation(q,pick,withDiscounts=true){
+  const items=[];
+  groupItemsByCategory(q.items||[]).forEach(([cat,its])=>{
+    const chosen=pick?its.filter(it=>pick.has(it.itemId)):its;
+    chosen.forEach(it=>{
+      const w=it.workItemId?S.workItems[it.workItemId]:null;
+      const line={
+        itemId:uid(),
+        label:it.label||'',
+        serviceLabel:w?(w.label||''):(it.label||''),
+        category:cat,
+        defaultPrice:it.defaultPrice||0,
+        qty:it.qty==null?1:it.qty,
+        unit:it.unit||'',
+        sourceWorkItemId:it.workItemId||null,
+      };
+      if(it.isAddon){line.isAddon=true;line.sourceAddonId=it.addonId||null;}
+      if(it.bundleSourceId)line.bundleSourceId=it.bundleSourceId;
+      items.push(line);
+    });
+    const cd=q.categoryDiscounts?.[cat];
+    if(withDiscounts&&chosen.length&&cd?.enabled&&cd.amount>0){
+      items.push({itemId:uid(),label:`類別優惠（${cat}）`,serviceLabel:'優惠',category:cat,defaultPrice:-cd.amount,qty:1,unit:''});
+    }
+  });
+  if(withDiscounts&&items.length&&q.projectDiscount?.enabled&&q.projectDiscount.amount>0){
+    items.push({itemId:uid(),label:'專案總優惠',serviceLabel:'優惠',category:'優惠',defaultPrice:-q.projectDiscount.amount,qty:1,unit:''});
+  }
+  return items;
+}
 function convertQuoteToInvoice(cid,snapshotId){
   const c=S.clients[cid];if(!c){toast('客戶不存在',true);return;}
   const snap=snapshotId?(c.finalizedQuotations||{})[snapshotId]:null;
@@ -5315,32 +5370,7 @@ function convertQuoteToInvoice(cid,snapshotId){
   if(!(q.items||[]).length){toast('報價單沒有項目，無法轉換',true);return;}
   const srcName=snap?`完成版「${snap.projectName||'未命名'}」`:'目前的報價內容';
   showConf('轉為 Invoice？',`將以「${c.name}」的${srcName}建立一張新的 Invoice 草稿（報價單本身不會改變）。`,()=>{
-    const items=[];
-    groupItemsByCategory(q.items).forEach(([cat,its])=>{
-      its.forEach(it=>{
-        const w=it.workItemId?S.workItems[it.workItemId]:null;
-        const line={
-          itemId:uid(),
-          label:it.label||'',
-          serviceLabel:w?(w.label||''):(it.label||''),
-          category:cat,
-          defaultPrice:it.defaultPrice||0,
-          qty:it.qty==null?1:it.qty,
-          unit:it.unit||'',
-          sourceWorkItemId:it.workItemId||null,
-        };
-        if(it.isAddon){line.isAddon=true;line.sourceAddonId=it.addonId||null;}
-        if(it.bundleSourceId)line.bundleSourceId=it.bundleSourceId;
-        items.push(line);
-      });
-      const cd=q.categoryDiscounts?.[cat];
-      if(cd?.enabled&&cd.amount>0){
-        items.push({itemId:uid(),label:`類別優惠（${cat}）`,serviceLabel:'優惠',category:cat,defaultPrice:-cd.amount,qty:1,unit:''});
-      }
-    });
-    if(q.projectDiscount?.enabled&&q.projectDiscount.amount>0){
-      items.push({itemId:uid(),label:'專案總優惠',serviceLabel:'優惠',category:'優惠',defaultPrice:-q.projectDiscount.amount,qty:1,unit:''});
-    }
+    const items=buildInvoiceItemsFromQuotation(q);
     const prefix=c.invoicePrefix||(c.name?c.name.charAt(0):'INV');
     const now=new Date();
     const billingMonth=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`;
@@ -7739,6 +7769,7 @@ function renderInvoiceEditor(){
       <span style="font-size:.78rem;font-weight:700;color:#666666">項目（${inv.items.length} 項）</span>
       <span class="spacer"></span>
       <button class="nav-btn" onclick="openAddCasesToInvoice()" style="font-size:.7rem;padding:3px 10px" title="從此客戶尚未請款的已完成案件中挑選">＋ 帶入案件</button>
+      <button class="nav-btn" onclick="openAddQuoteToInvoice()" style="font-size:.7rem;padding:3px 10px" title="從此客戶的報價單（目前內容或完成版）挑選項目帶入">＋ 帶入報價單</button>
       <button class="nav-btn primary" onclick="addInvoiceItem()" style="font-size:.7rem;padding:3px 10px">＋ 加項目</button>
     </div>
     <div style="display:flex;flex-direction:column;gap:8px">
@@ -8017,6 +8048,105 @@ function confirmAddCasesToInvoice(){
   renderInvoicePreview();
   const msg=`✅ 已帶入 ${added} 個案件${cascaded?` · 連動 ${cascaded} 個附屬`:''}`;
   toast(msg);
+}
+// ── 帶入此客戶的報價單項目（在編輯既有 invoice 時）──
+// 來源＝目前報價內容 or 任一完成版快照；逐項勾選，優惠列可選
+let _iaqSel=new Set(),_iaqSrc='current';
+function iaqQuotation(){
+  const inv=S.invoices[S.selectedInvoiceId];const c=inv?S.clients[inv.clientId]:null;
+  if(!c)return null;
+  if(_iaqSrc==='current'){ensureQuotation(c);return c.quotation;}
+  return (c.finalizedQuotations||{})[_iaqSrc]?.quotation||null;
+}
+function openAddQuoteToInvoice(){
+  const inv=S.invoices[S.selectedInvoiceId];
+  if(!inv){toast('找不到 invoice',true);return;}
+  const c=S.clients[inv.clientId];
+  if(!c){toast('找不到客戶',true);return;}
+  ensureQuotation(c);
+  const snaps=Object.values(c.finalizedQuotations||{}).sort((a,b)=>(b.finalizedAt||0)-(a.finalizedAt||0));
+  const curN=(c.quotation.items||[]).length;
+  if(!curN&&!snaps.length){toast('此客戶的報價單目前沒有項目',true);return;}
+  const fmtD=ts=>{if(!ts)return '—';const d=new Date(ts);return `${d.getFullYear()}/${String(d.getMonth()+1).padStart(2,'0')}/${String(d.getDate()).padStart(2,'0')}`;};
+  const sel=document.getElementById('iaq-source');
+  sel.innerHTML=`<option value="current">目前報價內容（${curN} 項）</option>`+
+    snaps.map(sn=>`<option value="${sn.snapshotId}">完成版 v${sn.version||'?'}「${escHtml(sn.projectName||'未命名')}」${fmtD(sn.finalizedAt)} · ${sn.itemCount||(sn.quotation?.items||[]).length} 項 · $${fmtMoney(sn.total||0)}</option>`).join('');
+  // 目前內容是空的就直接跳最新完成版
+  _iaqSrc=curN?'current':snaps[0].snapshotId;
+  sel.value=_iaqSrc;
+  const q=iaqQuotation();
+  _iaqSel=new Set((q?.items||[]).map(i=>i.itemId));
+  renderIaqList();
+  openM('invoice-add-quote-modal');
+}
+function iaqChangeSource(v){
+  _iaqSrc=v;
+  const q=iaqQuotation();
+  _iaqSel=new Set((q?.items||[]).map(i=>i.itemId));
+  renderIaqList();
+}
+function iaqToggle(id,on){on?_iaqSel.add(id):_iaqSel.delete(id);renderIaqList();}
+function iaqToggleAll(){
+  const q=iaqQuotation();const all=(q?.items||[]).map(i=>i.itemId);
+  if(all.length&&all.every(id=>_iaqSel.has(id)))_iaqSel.clear();else _iaqSel=new Set(all);
+  renderIaqList();
+}
+function renderIaqList(){
+  const q=iaqQuotation();
+  const list=document.getElementById('iaq-list');
+  const items=q?.items||[];
+  if(!items.length){
+    list.innerHTML='<div style="padding:18px;text-align:center;color:#666;font-size:.74rem">此來源沒有項目</div>';
+    document.getElementById('iaq-summary').textContent='';
+    document.getElementById('iaq-sum').textContent='$0';
+    return;
+  }
+  const hasDisc=Object.values(q.categoryDiscounts||{}).some(cd=>cd?.enabled&&cd.amount>0)||(q.projectDiscount?.enabled&&q.projectDiscount.amount>0);
+  document.getElementById('iaq-disc-wrap').style.display=hasDisc?'':'none';
+  const withDisc=hasDisc&&document.getElementById('iaq-disc').checked;
+  let html='';
+  groupItemsByCategory(items).forEach(([cat,its])=>{
+    html+=`<div style="padding:6px 10px 2px;font-size:.62rem;font-weight:700;color:#888;letter-spacing:.4px;border-bottom:1px solid #efece3;background:#f4f2ec">${escHtml(cat)}</div>`;
+    its.forEach(it=>{
+      const qn=it.qty==null?1:it.qty;
+      const amt=(it.defaultPrice||0)*qn;
+      html+=`<label style="display:grid;grid-template-columns:auto 1fr 90px;gap:8px;align-items:center;padding:6px 10px;border-bottom:1px solid #efece3;cursor:pointer;font-size:.74rem;${it.isAddon?'padding-left:28px;font-style:italic;color:#666':''}">
+        <input type="checkbox" ${_iaqSel.has(it.itemId)?'checked':''} onchange="iaqToggle('${it.itemId}',this.checked)" style="accent-color:#1e6038;margin:0">
+        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${it.isAddon?'▸ ':''}${escHtml(it.label||'')}<span style="color:#999;font-size:.62rem;margin-left:6px">${qn!==1?`×${qn}`:''}${it.unit?` ${escHtml(it.unit)}`:''}</span></span>
+        <span style="font-family:'JetBrains Mono',monospace;text-align:right;color:${amt<0?'#c53030':'#1e6038'}">$${fmtMoney(amt)}</span>
+      </label>`;
+    });
+    const cd=q.categoryDiscounts?.[cat];
+    if(withDisc&&cd?.enabled&&cd.amount>0&&its.some(it=>_iaqSel.has(it.itemId))){
+      html+=`<div style="display:grid;grid-template-columns:auto 1fr 90px;gap:8px;padding:4px 10px 6px 28px;font-size:.7rem;color:#a86a00;border-bottom:1px solid #efece3"><span></span><span>類別優惠（自動附上）</span><span style="font-family:'JetBrains Mono',monospace;text-align:right">-$${fmtMoney(cd.amount)}</span></div>`;
+    }
+  });
+  if(withDisc&&q.projectDiscount?.enabled&&q.projectDiscount.amount>0&&_iaqSel.size){
+    html+=`<div style="display:grid;grid-template-columns:auto 1fr 90px;gap:8px;padding:6px 10px 6px 28px;font-size:.7rem;color:#a86a00"><span></span><span>專案總優惠（自動附上）</span><span style="font-family:'JetBrains Mono',monospace;text-align:right">-$${fmtMoney(q.projectDiscount.amount)}</span></div>`;
+  }
+  list.innerHTML=html;
+  const preview=buildInvoiceItemsFromQuotation(q,_iaqSel,withDisc);
+  const sum=preview.reduce((s,it)=>s+(it.defaultPrice||0)*(it.qty||1),0);
+  document.getElementById('iaq-summary').textContent=`勾選 ${_iaqSel.size}/${items.length} 項${withDisc&&preview.length>_iaqSel.size?`（＋${preview.length-_iaqSel.size} 列優惠）`:''}`;
+  document.getElementById('iaq-sum').textContent='$'+fmtMoney(sum);
+}
+function confirmAddQuoteToInvoice(){
+  const inv=S.invoices[S.selectedInvoiceId];if(!inv)return;
+  const q=iaqQuotation();if(!q)return;
+  if(!_iaqSel.size){toast('請至少勾選一項',true);return;}
+  const hasDisc=document.getElementById('iaq-disc-wrap').style.display!=='none';
+  const withDisc=hasDisc&&document.getElementById('iaq-disc').checked;
+  const lines=buildInvoiceItemsFromQuotation(q,_iaqSel,withDisc);
+  if(!lines.length){toast('沒有可帶入的項目',true);return;}
+  inv.items=inv.items||[];
+  inv.items.push(...lines);
+  recomputeInvoiceTotal(inv);
+  inv.updatedAt=Date.now();
+  saveInvoiceObj(inv);
+  closeM('invoice-add-quote-modal');
+  renderInvoiceEditor();
+  renderInvoicePreview();
+  toast(`✅ 已從報價單帶入 ${lines.length} 項`);
 }
 function openAddInvoiceItem(){
   _iiEditIdx=null;
