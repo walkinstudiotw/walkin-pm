@@ -2114,7 +2114,7 @@ tr.cf-archhead td{background:#fff4e6;border-top:1px solid #f0c878;color:#a86a00;
     <!-- Case picker section -->
     <div id="inv-create-case-section" style="margin-top:12px">
       <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
-        <span style="font-size:.78rem;font-weight:700;color:#666666">📋 帶入已完成案件</span>
+        <span style="font-size:.78rem;font-weight:700;color:#666666">📋 帶入案件</span>
         <span id="inv-create-case-count" style="font-size:.66rem;color:#666"></span>
         <span class="spacer" style="flex:1"></span>
         <button type="button" class="nav-btn" id="inv-create-case-toggle-all" onclick="toggleAllInvoiceCases()" style="font-size:.66rem;padding:2px 8px">全選 / 取消</button>
@@ -7289,6 +7289,18 @@ function onInvoiceCreateClientChange(){
   updateInvoicePreview();
   refreshInvoiceCasePicker();
 }
+// 帶入案件清單的分區標題（新增 Invoice modal 與編輯區「帶入案件」共用）
+function caseSectionHead(kind,n){
+  return kind==='done'
+    ?`<div style="padding:5px 10px;font-size:.62rem;font-weight:900;color:#1e6038;background:#e8f5ec;border-bottom:1px solid #b8e0c4;letter-spacing:.4px">✅ 已完成 · ${n} 件（預設勾選）</div>`
+    :`<div style="padding:5px 10px;font-size:.62rem;font-weight:900;color:#a86a00;background:#fff4e6;border-bottom:1px solid #f0c878;letter-spacing:.4px;margin-top:${n===undefined?'0':'6px'}">⏳ 未完成 · ${n} 件（預設不勾；先開票、案件照常進行，完成後不會再被月結重複開票）</div>`;
+}
+function caseStatusTag(cs){
+  const st=cs.status||'todo';
+  if(st==='done')return '';
+  const bg=st==='todo'?'background:#fde8e8;color:#c53030':'background:#fff4e6;color:#a86a00';
+  return `<span class="type-pill" style="${bg};margin-left:6px;font-size:.58rem">${STATUS_LABEL[st]||st}</span>`;
+}
 function refreshInvoiceCasePicker(){
   const cid=document.getElementById('inv-create-client').value;
   const month=document.getElementById('inv-create-month').value;
@@ -7297,16 +7309,19 @@ function refreshInvoiceCasePicker(){
   if(!cid){list.innerHTML='';countEl.textContent='';return;}
   // All done cases for this client that haven't been invoiced AND are independently billable
   // (i.e. exclude cases attached to a parent — they'll be auto-marked when parent gets invoiced)
+  // 此客戶尚未請款、可獨立請款的案件（附屬案件跟主案件走、專案走金流頁專案卡）；
+  // 已完成與未完成都列，分兩區顯示
   const cases=Object.values(S.cases).filter(cs=>
     cs.clientId===cid &&
-    cs.status==='done' &&
     !cs.invoiceId &&
     !cs.billedExternally &&
     !cs.linkedToCaseId &&
     !cs.isProject
   ).sort((a,b)=>(a.dueDate||'').localeCompare(b.dueDate||''));
+  const doneCases=cases.filter(cs=>(cs.status||'todo')==='done');
+  const pendCases=cases.filter(cs=>(cs.status||'todo')!=='done');
   if(!cases.length){
-    list.innerHTML=`<div style="padding:14px;text-align:center;color:#666;font-size:.72rem">此客戶沒有已完成且尚未開立 Invoice 的案件</div>`;
+    list.innerHTML=`<div style="padding:14px;text-align:center;color:#666;font-size:.72rem">此客戶沒有尚未開立 Invoice 的案件</div>`;
     countEl.textContent='0 個';
     return;
   }
@@ -7325,9 +7340,10 @@ function refreshInvoiceCasePicker(){
     });
     return html;
   };
-  const rows=cases.map(cs=>{
+  const rowHtml=(cs)=>{
+    const isDone=(cs.status||'todo')==='done';
     const inMonth=month&&cs.dueDate&&cs.dueDate.startsWith(month);
-    const checked=inMonth?'checked':'';
+    const checked=(isDone&&inMonth)?'checked':'';
     const monthBadge=inMonth?'':'<span style="color:#888;font-size:.6rem;margin-left:4px">(不在本月)</span>';
     // Auto-match: case.type matches workItem.category exactly OR label contains case.type
     let autoMatch=null;
@@ -7350,7 +7366,7 @@ function refreshInvoiceCasePicker(){
     return `<div class="inv-case-row" data-case-id="${cs.id}" style="padding:8px 10px;border-bottom:1px solid #fafaf7;font-size:.72rem;color:#444444">
       <div style="display:grid;grid-template-columns:24px 1fr 80px 90px;gap:8px;align-items:center">
         <input type="checkbox" class="inv-create-case-cb" data-case-id="${cs.id}" ${checked} style="accent-color:#1e6038;width:14px;height:14px">
-        <div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><span style="font-weight:600;color:#1a1a1a">${escHtml(cs.title||'')}</span> ${monthBadge}</div>
+        <div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><span style="font-weight:600;color:#1a1a1a">${escHtml(cs.title||'')}</span>${caseStatusTag(cs)} ${monthBadge}</div>
         <div style="font-size:.66rem;color:#888;font-family:'JetBrains Mono',monospace">${cs.dueDate||'—'}</div>
         <div class="inv-case-price" data-case-id="${cs.id}" style="text-align:right;color:#1e6038;font-family:'JetBrains Mono',monospace">$${fmtMoney(initialPrice)}</div>
       </div>
@@ -7363,9 +7379,12 @@ function refreshInvoiceCasePicker(){
       ${addonNote}
       ${childrenHtml}
     </div>`;
-  }).join('');
-  list.innerHTML=rows;
-  countEl.textContent=`${cases.length} 個`;
+  };
+  let html='';
+  if(doneCases.length)html+=caseSectionHead('done',doneCases.length)+doneCases.map(rowHtml).join('');
+  if(pendCases.length)html+=caseSectionHead('pend',pendCases.length)+pendCases.map(rowHtml).join('');
+  list.innerHTML=html;
+  countEl.textContent=`已完成 ${doneCases.length} · 未完成 ${pendCases.length}`;
 }
 function onCaseWorkItemChange(caseId,wid){
   // The dropdown is just a service-label picker — the case's pricing.amount stays as the invoice price.
@@ -7969,7 +7988,6 @@ function getIacEligibleCases(){
   // Cases for THIS invoice's client that are done + un-invoiced + not linked children
   return Object.values(S.cases||{}).filter(cs=>
     cs && cs.clientId===inv.clientId
-    && cs.status==='done'
     && !cs.invoiceId
     && !cs.billedExternally
     && !cs.linkedToCaseId
@@ -7994,12 +8012,15 @@ function renderIacList(){
     });
     return html;
   };
+  const doneCases=cases.filter(cs=>(cs.status||'todo')==='done');
+  const pendCases=cases.filter(cs=>(cs.status||'todo')!=='done');
   if(!cases.length){
-    list.innerHTML='<div style="padding:18px;text-align:center;color:#666;font-size:.74rem">此客戶沒有「已完成且尚未請款」的案件</div>';
+    list.innerHTML='<div style="padding:18px;text-align:center;color:#666;font-size:.74rem">此客戶沒有尚未請款的案件</div>';
     summary.textContent='0 個案件';
     return;
   }
-  const rows=cases.map(cs=>{
+  const rowHtml=(cs)=>{
+    const isDone=(cs.status||'todo')==='done';
     let autoMatch=null;
     if(cs.type){
       autoMatch=wis.find(w=>(w.category||'').trim()===cs.type)||wis.find(w=>(w.label||'').includes(cs.type));
@@ -8016,8 +8037,8 @@ function renderIacList(){
     const addonNote=addonSum?`<div style="margin-left:32px;margin-top:3px;font-size:.62rem;color:#a86a00;font-style:italic">➕ 含加減項：${activeAddons.map(a=>`${escHtml(a.label)}×${a.qty}`).join('、')} = ${addonSum>=0?'+':''}$${fmtMoney(addonSum)}</div>`:'';
     return `<div class="iac-row" data-case-id="${cs.id}" style="padding:8px 10px;border-bottom:1px solid #efece3;font-size:.72rem;color:#444">
       <div style="display:grid;grid-template-columns:24px 1fr 80px 90px;gap:8px;align-items:center">
-        <input type="checkbox" class="iac-case-cb" data-case-id="${cs.id}" checked style="accent-color:#1e6038;width:14px;height:14px">
-        <div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><span style="font-weight:600;color:#1a1a1a">${escHtml(cs.title||'')}</span></div>
+        <input type="checkbox" class="iac-case-cb" data-case-id="${cs.id}" ${isDone?'checked':''} style="accent-color:#1e6038;width:14px;height:14px">
+        <div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><span style="font-weight:600;color:#1a1a1a">${escHtml(cs.title||'')}</span>${caseStatusTag(cs)}</div>
         <div style="font-size:.66rem;color:#888;font-family:'JetBrains Mono',monospace">${cs.dueDate||'—'}</div>
         <div style="text-align:right;color:#1e6038;font-family:'JetBrains Mono',monospace">$${fmtMoney(casePrice)}</div>
       </div>
@@ -8030,9 +8051,12 @@ function renderIacList(){
       ${addonNote}
       ${childrenHtml}
     </div>`;
-  }).join('');
-  list.innerHTML=rows;
-  summary.textContent=`${cases.length} 個案件可選`;
+  };
+  let html='';
+  if(doneCases.length)html+=caseSectionHead('done',doneCases.length)+doneCases.map(rowHtml).join('');
+  if(pendCases.length)html+=caseSectionHead('pend',pendCases.length)+pendCases.map(rowHtml).join('');
+  list.innerHTML=html;
+  summary.textContent=`已完成 ${doneCases.length} · 未完成 ${pendCases.length}`;
 }
 function iacToggleAll(){
   const cbs=document.querySelectorAll('.iac-case-cb');
