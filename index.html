@@ -777,6 +777,7 @@ tr.cf-archhead td{background:#fff4e6;border-top:1px solid #f0c878;color:#a86a00;
       <div class="sb-group">
         <div class="sb-group-title">案件管理</div>
         <div class="sb-item active" data-tab="cases"><span class="ico">📋</span>案件</div>
+        <div class="sb-item" data-tab="projects"><span class="ico">📦</span>專案管理</div>
         <div class="sb-item" data-tab="workitems"><span class="ico">🛠️</span><span style="flex:1">工作項目庫</span><span class="chev">▶</span></div>
         <div class="sb-sub" id="sb-sub-workitems"></div>
       </div>
@@ -792,7 +793,8 @@ tr.cf-archhead td{background:#fff4e6;border-top:1px solid #f0c878;color:#a86a00;
         <div class="sb-item" data-tab="invoices"><span class="ico">🧾</span>Invoice</div>
         <div class="sb-item" data-tab="cashflow"><span class="ico">💵</span>金流</div>
         <div class="sb-item" data-tab="fixedcosts"><span class="ico">🏠</span>固定成本</div>
-        <div class="sb-item" data-tab="assessment"><span class="ico">📊</span>時間管理</div>
+        <!-- 時間管理（體檢）目前用不到 → 隱藏；功能與資料保留，拿掉 display:none 即恢復 -->
+        <div class="sb-item" data-tab="assessment" style="display:none"><span class="ico">📊</span>時間管理</div>
       </div>
     </div>
     <div class="sb-bottom">
@@ -1045,6 +1047,28 @@ tr.cf-archhead td{background:#fff4e6;border-top:1px solid #f0c878;color:#a86a00;
       <div class="empty-icon">🏠</div>
       <div class="empty-title">尚無固定成本項目</div>
       <div style="font-size:.8rem">點右上「＋ 新增固定成本」記錄房租、訂閱、保險等每月／每年固定支出</div>
+    </div>
+  </div>
+</div>
+
+<!-- TAB: PROJECTS（專案管理：isProject 案件，進行中＋已完成） -->
+<div class="tab-panel" id="tab-projects">
+  <div class="filter-bar">
+    <button class="filter-pill active" data-pf-status="active" onclick="setProjFilter('active')">進行中</button>
+    <button class="filter-pill" data-pf-status="done" onclick="setProjFilter('done')">已完成</button>
+    <button class="filter-pill" data-pf-status="all" onclick="setProjFilter('all')">全部</button>
+    <div class="filter-sep"></div>
+    <input type="text" id="pf-search" placeholder="搜尋專案/客戶..." oninput="renderProjects()" style="font-size:.72rem;padding:4px 10px;border:1px solid var(--line);border-radius:20px;background:#fff;font-family:inherit;outline:none;width:180px">
+    <span class="spacer" style="flex:1"></span>
+    <span id="projects-count" style="font-size:.7rem;color:#888"></span>
+  </div>
+  <div class="scroll-body">
+    <div class="cash-summary" id="proj-summary"></div>
+    <div id="proj-list"></div>
+    <div id="proj-empty" class="empty-state" style="display:none">
+      <div class="empty-icon">📦</div>
+      <div class="empty-title">沒有符合的專案</div>
+      <div style="font-size:.8rem">專案＝勾了「此案為專案」的主案件（一次簽多集）；點右上「＋ 新增專案」建立</div>
     </div>
   </div>
 </div>
@@ -2720,6 +2744,7 @@ function caseList(){return Object.values(S.cases);}
 // ── TABS ────────────────────────────────────────────
 const TAB_META={
   cases:{ico:'📋',label:'案件',addBtn:{txt:'＋ 新增案件',fn:'openAddCase'}},
+  projects:{ico:'📦',label:'專案管理',addBtn:{txt:'＋ 新增專案',fn:'openAddProject'}},
   workitems:{ico:'🛠️',label:'工作項目庫',addBtn:{txt:'＋ 新增工作項目',fn:'openAddWorkItem'}},
   clients:{ico:'👥',label:'客戶',addBtn:{txt:'＋ 新增客戶',fn:'openAddClient'}},
   outsourcers:{ico:'🤝',label:'外包人員',addBtn:{txt:'＋ 新增外包人員',fn:'openAddOutsourcer'}},
@@ -2774,6 +2799,7 @@ function renderCurrentTab(){
   const a=document.querySelector('.sb-item.active[data-tab]');
   const n=a?a.dataset.tab:'cases';
   if(n==='cases')renderCases();
+  else if(n==='projects')renderProjects();
   else if(n==='clients')renderClients();
   else if(n==='workitems')renderWorkItems();
   else if(n==='quotations')renderQuotations();
@@ -9741,7 +9767,11 @@ function renderProjectCards(){
       <span style="font-size:.7rem;color:#888">${projs.length} 個進行中專案 — 分期請款、專案支出與跨月淨額</span>
     </div>
   </div>`;
-  el.innerHTML='<div style="padding:0 14px 14px">'+projHeader+projs.map(c=>{
+  el.innerHTML='<div style="padding:0 14px 14px">'+projHeader+projs.map(c=>projectCardHtml(c,{})).join('')+'</div>';
+}
+// 單張專案卡（金流頁專案總覽與專案管理分頁共用）。opts.showEpisodes=true 時多一欄各集清單
+function projectCardHtml(c,opts){
+    opts=opts||{};
     const client=S.clients[c.clientId];
     const contract=c.pricing?.amount||0;
     const parts=projectBilledParts(c.id);
@@ -9782,11 +9812,22 @@ function renderProjectCards(){
       <div class="num" style="color:#c53030">-$${fmtMoney(e.amount||0)}</div>
       <div style="text-align:right"><button class="act-btn del" style="padding:1px 4px;font-size:.66rem" onclick="delProjExp('${c.id}','${e.id}')">✕</button></div>
     </div>`).join('')||'<div style="font-size:.7rem;color:#999;padding:4px 0">尚無支出</div>';
+    const epRows=opts.showEpisodes?(kids.slice().sort((a,b)=>(a.dueDate||'9999').localeCompare(b.dueDate||'9999')).map(k=>{
+      const st=k.status||'todo';
+      const dn=dUntil(k.dueDate);
+      const late=st!=='done'&&dn!==null&&dn<0;
+      return `<div class="cash-line" style="grid-template-columns:1fr 84px 70px;padding:5px 0;cursor:pointer" onclick="openEditCase('${k.id}')" title="編輯此集">
+        <div style="font-size:.7rem;${st==='done'?'color:#888':''}">${escHtml(k.title||'')}</div>
+        <div style="font-size:.62rem;color:${late?'#c53030':'#999'};text-align:right">${escHtml(k.dueDate||'—')}${late?` 逾${-dn}天`:''}</div>
+        <div style="text-align:right"><span class="type-pill" style="${st==='done'?'background:#e8f5ec;color:#1e6038':st==='todo'?'background:#fde8e8;color:#c53030':'background:#fff4e6;color:#a86a00'}">${STATUS_LABEL[st]||st}</span></div>
+      </div>`;
+    }).join('')||'<div style="font-size:.7rem;color:#999;padding:4px 0">尚無附屬集</div>'):'';
     return `<div class="cash-row" style="cursor:default;margin-bottom:10px">
       <div style="display:flex;align-items:center;gap:10px;padding:10px 14px;background:var(--green-soft);border-bottom:1px solid var(--green-line);flex-wrap:wrap">
         <span style="background:#1e6038;color:#fff;border-radius:8px;padding:1px 8px;font-size:.64rem;font-weight:700">📦 專案</span>
         <b style="font-size:.85rem;cursor:pointer" onclick="openEditCase('${c.id}')" title="編輯專案主案件">${escHtml(c.title||'')}</b>
-        <span style="font-size:.66rem;color:#666">${escHtml(client?.name||'?')} · 集數 ${doneN}/${kids.length} · 合約 <b class="num">$${fmtMoney(contract)}</b></span>
+        ${(c.status||'todo')==='done'?'<span class="due-badge" style="background:#f1eee6;color:#666;border:1px solid #e3e0d6">✅ 已完成</span>':''}
+        <span style="font-size:.66rem;color:#666">${escHtml(client?.name||'?')} · 集數 ${doneN}/${kids.length} · 合約 <b class="num">$${fmtMoney(contract)}</b>${c.dueDate?` · 交期 ${escHtml(c.dueDate)}`:''}</span>
         <span style="margin-left:auto"></span>
         ${remain>0?`<button class="nav-btn primary" style="font-size:.68rem" onclick="openProjBill('${c.id}')">＋ 開請款</button>`:'<span class="due-badge" style="background:var(--green-soft);color:#1e6038;border:1px solid var(--green-line)">已全額請款</span>'}
         <button class="nav-btn" style="font-size:.68rem;background:var(--amber-soft);border-color:var(--amber-line);color:var(--amber)" onclick="openProjExp('${c.id}')">＋ 支出</button>
@@ -9801,12 +9842,60 @@ function renderProjectCards(){
         ${kpi('代繳稅（已請款）',tax?'-$'+fmtMoney(tax):'—','#c53030')}
         ${kpi('專案淨額（實績）',`${netNow<0?'-':''}$${fmtMoney(Math.abs(netNow))}`,'#1e6038',`合約全額推估 $${fmtMoney(netFull)}`)}
       </div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;padding:8px 14px 12px">
+      <div style="display:grid;grid-template-columns:${opts.showEpisodes?'1fr 1fr 1fr':'1fr 1fr'};gap:16px;padding:8px 14px 12px">
+        ${opts.showEpisodes?`<div><div style="font-size:.64rem;font-weight:900;color:#5a7a8a;margin-bottom:3px">📺 各集（${doneN}/${kids.length} 完成）</div>${epRows}</div>`:''}
         <div><div style="font-size:.64rem;font-weight:900;color:#1e6038;margin-bottom:3px">🧾 分期請款</div>${invRows}</div>
         <div><div style="font-size:.64rem;font-weight:900;color:#a86a00;margin-bottom:3px">📦 專案支出（按支出日期入該月損益）</div>${expRows}</div>
       </div>
     </div>`;
-  }).join('')+'</div>';
+}
+// ── 專案管理分頁 ──
+let _pf={status:'active'};
+function setProjFilter(st){
+  _pf.status=st;
+  document.querySelectorAll('.filter-pill[data-pf-status]').forEach(x=>x.classList.toggle('active',x.dataset.pfStatus===st));
+  renderProjects();
+}
+function renderProjects(){
+  const list=document.getElementById('proj-list');if(!list)return;
+  const all=Object.values(S.cases||{}).filter(c=>c?.isProject);
+  const q=(document.getElementById('pf-search')?.value||'').trim().toLowerCase();
+  let projs=all.filter(c=>{
+    const done=(c.status||'todo')==='done';
+    if(_pf.status==='active'&&done)return false;
+    if(_pf.status==='done'&&!done)return false;
+    if(q&&!((c.title||'')+' '+clientName(c.clientId)).toLowerCase().includes(q))return false;
+    return true;
+  });
+  // 進行中：交期近的在前；已完成／全部：交期新的在前
+  projs.sort((a,b)=>_pf.status==='active'?(a.dueDate||'9999').localeCompare(b.dueDate||'9999'):(b.dueDate||'').localeCompare(a.dueDate||''));
+  const nAct=all.filter(c=>(c.status||'todo')!=='done').length;
+  document.getElementById('projects-count').textContent=`${projs.length} 個專案（進行中 ${nAct} · 已完成 ${all.length-nAct}）`;
+  // 摘要（以目前篩選結果計）
+  let contract=0,billed=0,recv=0,exp=0;
+  projs.forEach(c=>{
+    contract+=c.pricing?.amount||0;
+    const live=projectBilledParts(c.id).filter(p=>p.inv.status!=='draft');
+    billed+=live.reduce((s,p)=>s+p.amt,0);
+    recv+=live.filter(p=>p.inv.status==='paid').reduce((s,p)=>s+p.amt,0);
+    exp+=(c.projectExpenses||[]).reduce((s,e)=>s+(parseInt(e.amount)||0),0);
+  });
+  const card=(l,v,vc,cls)=>`<div class="cash-card ${cls||''}"><div class="lbl">${l}</div><div class="val" style="color:${vc}">${v}</div></div>`;
+  document.getElementById('proj-summary').innerHTML=projs.length?
+    card('合約總額',`$${fmtMoney(contract)}`,'#1a1a1a','studio')+
+    card('已請款',`$${fmtMoney(billed)}`,'#1e6038','recv')+
+    card('已入帳 / 應收',`$${fmtMoney(recv)}<span style="font-size:.74rem;color:#a86a00"> / $${fmtMoney(billed-recv)}</span>`,'#1e6038','pend')+
+    card('專案支出',exp?`-$${fmtMoney(exp)}`:'—','#c53030','out'):'';
+  const empty=document.getElementById('proj-empty');
+  if(!projs.length){list.innerHTML='';empty.style.display='flex';return;}
+  empty.style.display='none';
+  list.innerHTML='<div style="padding:0 14px 14px">'+projs.map(c=>projectCardHtml(c,{showEpisodes:true})).join('')+'</div>';
+}
+// 新增專案＝新增案件並預勾「此案為專案」
+function openAddProject(){
+  openAddCase();
+  const cb=document.getElementById('f-is-project');
+  if(cb&&!cb.checked){cb.checked=true;cb.dispatchEvent(new Event('change'));}
 }
 // ── 開請款 ──
 let _projBillId=null,_projBillMode='full';
