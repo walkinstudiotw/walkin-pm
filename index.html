@@ -1766,6 +1766,24 @@ tr.cf-archhead td{background:#fff4e6;border-top:1px solid #f0c878;color:#a86a00;
   </div>
 </div>
 
+<!-- 開立發票 MODAL（Invoice 列表） -->
+<div class="modal-overlay" id="inv-receipt-modal">
+  <div class="modal" style="width:360px">
+    <div class="modal-title">🧾 開立發票</div>
+    <div id="irc-info" style="font-size:.8rem;color:#666;line-height:1.6"></div>
+    <div class="form-group">
+      <label class="form-label">發票開立日期（必填）</label>
+      <input class="form-input" type="date" id="irc-date" style="font-family:'JetBrains Mono',monospace">
+      <div id="irc-err" style="font-size:.66rem;color:#c53030;min-height:15px"></div>
+    </div>
+    <div class="modal-btns">
+      <button class="btn-danger" id="irc-revoke" onclick="revokeInvReceipt()" style="display:none;margin-right:auto">取消開立</button>
+      <button class="btn-cancel" onclick="closeM('inv-receipt-modal')">取消</button>
+      <button class="btn-primary" id="irc-submit" onclick="confirmInvReceipt()">確認已開立</button>
+    </div>
+  </div>
+</div>
+
 <!-- 從報價單匯入案件項目 MODAL -->
 <div class="modal-overlay" id="qimp-modal">
   <div class="modal" style="width:460px">
@@ -7244,6 +7262,9 @@ function renderInvoices(){
         <div class="right-block">
           <div class="amt">$${fmtMoney(inv.total||0)}</div>
           <div style="display:flex;align-items:center;gap:4px">
+            ${inv.receiptIssued
+              ?`<button class="inv-status" onclick="event.stopPropagation();openInvReceiptModal('${inv.id}')" title="發票已開立 ${escHtml(inv.receiptDate||'')}；點擊修改日期或取消" style="background:#fff4e6;color:#a86a00;border:1px solid #f0c878;cursor:pointer;font-family:inherit">🧾 發票 ${escHtml((inv.receiptDate||'').slice(5))}</button>`
+              :`<button class="nav-btn" onclick="event.stopPropagation();openInvReceiptModal('${inv.id}')" title="標記此 Invoice 已開立發票（需填開立日期）" style="font-size:.6rem;padding:1px 7px">🧾 開立發票</button>`}
             <div class="inv-status ${inv.status||'draft'}">${statusLabel}</div>
             <button class="act-btn" onclick="event.stopPropagation();copyInvoice('${inv.id}')" title="複製此 Invoice 為新草稿" style="padding:2px 5px">📄</button>
           </div>
@@ -9659,6 +9680,44 @@ function computeInvoiceCompany(inv){
   return {lines,totals};
 }
 // ── 入帳確認（必填實際入帳日期）──
+// ── 開立發票標記（Invoice 列表）：inv.receiptIssued + inv.receiptDate(YYYY/MM/DD) ──
+let _invReceiptTarget=null;
+function openInvReceiptModal(id){
+  const inv=S.invoices[id];if(!inv)return;
+  _invReceiptTarget=id;
+  const issued=!!inv.receiptIssued;
+  document.getElementById('irc-info').innerHTML=
+    `<b>${escHtml(inv.invoiceNumber||'')}</b>・${escHtml(S.clients[inv.clientId]?.name||'')}<br>金額 <span style="color:#1e6038;font-family:'JetBrains Mono',monospace;font-weight:700">$${fmtMoney(inv.total||0)}</span>${inv.taxRate?'':'<span style="color:#a86a00;font-size:.7rem">　⚠️ 此張稅率 0%</span>'}${issued?`<br><span style="color:#a86a00">已於 ${escHtml(inv.receiptDate||'')} 開立，可修改日期或取消</span>`:''}`;
+  const d=new Date();
+  document.getElementById('irc-date').value=issued&&inv.receiptDate?inv.receiptDate.split('/').join('-'):`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+  document.getElementById('irc-err').textContent='';
+  document.getElementById('irc-revoke').style.display=issued?'':'none';
+  document.getElementById('irc-submit').textContent=issued?'更新日期':'確認已開立';
+  openM('inv-receipt-modal');
+}
+function confirmInvReceipt(){
+  const val=document.getElementById('irc-date').value;
+  if(!val){document.getElementById('irc-err').textContent='請填寫發票開立日期才能確認';return;}
+  const inv=S.invoices[_invReceiptTarget];
+  if(!inv){closeM('inv-receipt-modal');return;}
+  inv.receiptIssued=true;
+  inv.receiptDate=val.split('-').join('/');
+  inv.updatedAt=Date.now();
+  saveInvoiceObj(inv);
+  closeM('inv-receipt-modal');
+  renderInvoices();
+  toast(`已標記開立發票 — ${inv.receiptDate}`);
+}
+function revokeInvReceipt(){
+  const inv=S.invoices[_invReceiptTarget];
+  if(!inv){closeM('inv-receipt-modal');return;}
+  inv.receiptIssued=false;inv.receiptDate=null;
+  inv.updatedAt=Date.now();
+  saveInvoiceObj(inv);
+  closeM('inv-receipt-modal');
+  renderInvoices();
+  toast('已取消開立發票標記');
+}
 let _invPayTarget=null;
 function openInvPayModal(id){
   const inv=S.invoices[id];if(!inv)return;
